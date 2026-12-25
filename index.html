@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="km">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>🎄 ហ្គេមចាប់កាដូបុណ្យណូអែល</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: linear-gradient(to bottom, #0b1d3a, #1d3c6a);
+      color: white;
+      font-family: 'Khmer OS Siemreap', 'Segoe UI', sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      overflow: hidden;
+      touch-action: none; /* ការពារកុំឱ្យអេក្រង់ទូរស័ព្ទ Scroll ពេលអូសលេង */
+      user-select: none;
+    }
+    h1 { margin-bottom: 8px; font-size: 22px; text-shadow: 0 2px 4px rgba(0,0,0,0.5); text-align: center; }
+    #scoreboard {
+      display: flex;
+      gap: 18px;
+      margin-bottom: 10px;
+      font-size: 18px;
+      font-weight: bold;
+      align-items: center;
+    }
+    canvas {
+      background: linear-gradient(to bottom, #162e54, #284f82);
+      border: 3px solid #fff;
+      border-radius: 12px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+      max-width: 95vw;
+      max-height: 68vh;
+    }
+    #controls {
+      margin-top: 10px;
+      font-size: 13px;
+      color: #d6e4f0;
+      text-align: center;
+      padding: 0 10px;
+    }
+    .btn-group {
+      margin-top: 10px;
+      display: flex;
+      gap: 10px;
+    }
+    button {
+      padding: 8px 18px;
+      font-size: 15px;
+      background-color: #d62828;
+      color: white;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    button:hover { background-color: #b71c1c; }
+    #muteBtn { background-color: #2a9d8f; }
+    #muteBtn:hover { background-color: #21867a; }
+  </style>
+</head>
+<body>
+
+  <h1>🎄 ហ្គេមចាប់កាដូបុណ្យណូអែល 🎁</h1>
+  <div id="scoreboard">
+    <div>ពិន្ទុ: <span id="score">0</span></div>
+    <div>ជីវិត: <span id="lives">3</span> ❤️</div>
+    <button id="muteBtn" onclick="toggleMute()">🔊 សំឡេង</button>
+  </div>
+
+  <canvas id="gameCanvas" width="400" height="500"></canvas>
+  <div id="controls">ប្រើគ្រាប់ចុច ← →, Mouse, ឬអូសម្រាមដៃលើអេក្រង់ទូរស័ព្ទ! (ជៀសវាង 💣)</div>
+  <div class="btn-group">
+    <button id="restartBtn" style="display:none;" onclick="startGame()">លេងម្តងទៀត</button>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreEl = document.getElementById('score');
+    const livesEl = document.getElementById('lives');
+    const restartBtn = document.getElementById('restartBtn');
+    const muteBtn = document.getElementById('muteBtn');
+
+    // === ប្រព័ន្ធសំឡេង (Web Audio API) ===
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let audioCtx = null;
+    let isMuted = false;
+
+    function initAudio() {
+      if (!audioCtx) {
+        audioCtx = new AudioCtx();
+      }
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function toggleMute() {
+      isMuted = !isMuted;
+      muteBtn.textContent = isMuted ? '🔇 បិទសំឡេង' : '🔊 សំឡេង';
+    }
+
+    function playTone(freq, type, duration, endFreq = null) {
+      if (isMuted) return;
+      initAudio();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      if (endFreq) {
+        osc.frequency.exponentialRampToValueAtTime(endFreq, audioCtx.currentTime + duration);
+      }
+      gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    function soundCatchGift() {
+      playTone(587.33, 'sine', 0.12); // D5
+      setTimeout(() => playTone(880, 'sine', 0.18), 70); // A5
+    }
+
+    function soundHitBomb() {
+      playTone(180, 'sawtooth', 0.25, 50);
+    }
+
+    function soundGameOver() {
+      playTone(300, 'triangle', 0.2);
+      setTimeout(() => playTone(240, 'triangle', 0.2), 180);
+      setTimeout(() => playTone(160, 'triangle', 0.45), 360);
+    }
+
+    // === តក្កវិជ្ជាហ្គេម ===
+    let score = 0;
+    let lives = 3;
+    let gameOver = false;
+    let items = [];
+    let snowflakes = [];
+    let spawnTimer = 0;
+
+    const player = { x: canvas.width / 2 - 25, y: canvas.height - 55, width: 50, height: 40, speed: 6 };
+    const keys = { left: false, right: false };
+
+    for (let i = 0; i < 40; i++) {
+      snowflakes.push({
+        x: Math.random() * canvas.width,
+        y: Math.random() * canvas.height,
+        r: Math.random() * 2 + 1,
+        d: Math.random() * 1 + 0.5
+      });
+    }
+
+    // អនុគមន៍បម្លែងទីតាំង Mouse/Touch ឱ្យត្រូវនឹងទំហំ Canvas
+    function movePlayerToClientX(clientX) {
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const canvasX = (clientX - rect.left) * scaleX;
+      player.x = canvasX - player.width / 2;
+      if (player.x < 0) player.x = 0;
+      if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+    }
+
+    // ក្តារចុច (Keyboard)
+    document.addEventListener('keydown', (e) => {
+      initAudio();
+      if (e.key === 'ArrowLeft') keys.left = true;
+      if (e.key === 'ArrowRight') keys.right = true;
+    });
+    document.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowLeft') keys.left = false;
+      if (e.key === 'ArrowRight') keys.right = false;
+    });
+
+    // Mouse
+    canvas.addEventListener('mousemove', (e) => {
+      movePlayerToClientX(e.clientX);
+    });
+
+    // ទូរស័ព្ទ (Touch Controls)
+    canvas.addEventListener('touchstart', (e) => {
+      initAudio();
+      if (e.touches.length > 0) {
+        movePlayerToClientX(e.touches[0].clientX);
+      }
+      e.preventDefault();
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', (e) => {
+      if (e.touches.length > 0) {
+        movePlayerToClientX(e.touches[0].clientX);
+      }
+      e.preventDefault();
+    }, { passive: false });
+
+    function spawnItem() {
+      const isBomb = Math.random() < 0.25;
+      items.push({
+        x: Math.random() * (canvas.width - 30),
+        y: -30,
+        speed: 2.5 + Math.random() * 2 + (score * 0.05),
+        type: isBomb ? 'bomb' : 'gift',
+        emoji: isBomb ? '💣' : (Math.random() < 0.5 ? '🎁' : '🍬')
+      });
+    }
+
+    function update() {
+      if (gameOver) return;
+
+      if (keys.left && player.x > 0) player.x -= player.speed;
+      if (keys.right && player.x + player.width < canvas.width) player.x += player.speed;
+
+      spawnTimer++;
+      if (spawnTimer > Math.max(25, 55 - score)) {
+        spawnItem();
+        spawnTimer = 0;
+      }
+
+      for (let i = items.length - 1; i >= 0; i--) {
+        const item = items[i];
+        item.y += item.speed;
+
+        if (
+          item.y + 25 >= player.y &&
+          item.y <= player.y + player.height &&
+          item.x + 25 >= player.x &&
+          item.x <= player.x + player.width
+        ) {
+          if (item.type === 'gift') {
+            score += 1;
+            scoreEl.textContent = score;
+            soundCatchGift();
+          } else {
+            lives -= 1;
+            livesEl.textContent = lives;
+            soundHitBomb();
+            if (lives <= 0) endGame();
+          }
+          items.splice(i, 1);
+          continue;
+        }
+
+        if (item.y > canvas.height) {
+          items.splice(i, 1);
+        }
+      }
+
+      for (let s of snowflakes) {
+        s.y += s.d;
+        if (s.y > canvas.height) {
+          s.y = -5;
+          s.x = Math.random() * canvas.width;
+        }
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+      for (let s of snowflakes) {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.font = '38px Arial';
+      ctx.fillText('🎅', player.x + 5, player.y + 32);
+
+      ctx.font = '28px Arial';
+      for (let item of items) {
+        ctx.fillText(item.emoji, item.x, item.y + 24);
+      }
+
+      if (gameOver) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = 'white';
+        ctx.font = 'bold 28px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('ចប់ហ្គេម! (Game Over)', canvas.width / 2, canvas.height / 2 - 10);
+        ctx.font = '20px Arial';
+        ctx.fillText('ពិន្ទុសរុប: ' + score, canvas.width / 2, canvas.height / 2 + 25);
+        ctx.textAlign = 'left';
+      }
+    }
+
+    function endGame() {
+      gameOver = true;
+      soundGameOver();
+      restartBtn.style.display = 'inline-block';
+    }
+
+    function startGame() {
+      initAudio();
+      score = 0;
+      lives = 3;
+      items = [];
+      gameOver = false;
+      scoreEl.textContent = score;
+      livesEl.textContent = lives;
+      restartBtn.style.display = 'none';
+      loop();
+    }
+
+    function loop() {
+      update();
+      draw();
+      if (!gameOver) requestAnimationFrame(loop);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
